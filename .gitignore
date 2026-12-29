@@ -30,6 +30,7 @@
 !/.github/scripts/smoke-test-tarball.mts
 !/.github/scripts/reserved-release.mts
 !/.github/scripts/verify-release.mts
+!/.github/workflows/build-node-runtimes.yml
 !/.github/workflows/ci.yml
 !/.github/workflows/e2e-tests.yml
 !/.github/workflows/publish-npm.yml
@@ -46,6 +47,7 @@
 !/docs/
 !/docs/cli-design.md
 !/docs/cli-reference.md
+!/docs/credential-storage.md
 !/docs/commands/
 !/docs/commands/**
 !/docs/development.md
@@ -61,6 +63,8 @@
 !/patches/
 !/patches/*.patch
 !/scripts/
+!/scripts/sea/
+!/scripts/sea/build-node-runtime.sh
 !/scripts/coverage-badge.mts
 !/scripts/assets/
 !/scripts/assets/*.mts
@@ -82,6 +86,8 @@
 !/scripts/refresh/**
 !/scripts/release/
 !/scripts/rollup/
+!/scripts/sea/
+!/scripts/sea/**
 !/scripts/setup/
 !/scripts/test/
 !/scripts/test/coana/
@@ -92,6 +98,7 @@
 !/scripts/test/native/harness.mts
 !/scripts/test/terminal/output.mts
 !/scripts/test/termless/animation.mts
+!/scripts/test/termless/renderer.mts
 !/scripts/test/termless/svgo.mts
 !/scripts/test/preview-server.mts
 !/scripts/test/terminal-report.mts
@@ -101,6 +108,8 @@
 !/scripts/utils/
 !/shadow-bin/
 !/src/
+!/src/validation/
+!/src/validation/*.mts
 !/src/commands/
 !/src/commands/analytics/
 !/src/commands/audit-log/
@@ -171,6 +180,7 @@
 !/src/sea/dialog/
 !/src/sea/dialog/*.mts
 !/src/sea/screen.mts
+!/src/sea/start-choices.mts
 !/src/sea/native-ui.mts
 !/src/sea/firewall-tools.mts
 !/src/sea/firewall.mts
@@ -179,10 +189,6 @@
 !/test/unit/src/sea/update-notice.test.mts
 !/src/sea/analytics-chart.mts
 !/src/sea/adapters/
-!/src/sea/build/
-!/src/sea/build/cdxgen-fixture.mts
-!/src/sea/stage/
-!/src/sea/stage/**
 !/src/sea/download-cache.mts
 !/src/sea/capabilities.mts
 !/src/sea/licenses/
@@ -195,6 +201,8 @@
 !/src/shadow/npm/arborist/lib/arborist/
 !/src/shadow/npx/
 !/src/shadow/pnpm/
+!/src/shadow/pnpm/resolve-project.mts
+!/src/shadow/pnpm/resolve-scan.mts
 !/src/shadow/yarn/
 !/src/test/
 !/src/test/mocks/
@@ -230,6 +238,7 @@
 !/test/unit/sea/build-sea.test.mts
 !/test/utils/
 !/test/utils/sea.mts
+!/test/utils/sarif.mts
 !/test/unit/sea/download-bytes.test.mts
 !/test/unit/sea/download-cache.test.mts
 !/test/unit/sea/pnpm-lock.test.mts
@@ -428,8 +437,11 @@
 !/scripts/release/update-node-pins.mts
 !/scripts/release/validate-npm-policy.mts
 !/scripts/rollup/socket-modify-plugin.js
+!/scripts/rollup/validators.mjs
 !/scripts/test/native.mts
 !/scripts/lib/apple-signing.mts
+!/scripts/lib/digest-file.mts
+!/scripts/lib/help-rows.mts
 !/scripts/test/integration.mts
 !/scripts/update.mts
 !/scripts/utils/fs.js
@@ -531,9 +543,11 @@
 !/src/commands/json/output-cmd-json.mts
 !/src/commands/login/apply-login.mts
 !/src/commands/login/attempt-login.mts
+!/src/commands/login/attempt-stored-login.mts
 !/src/commands/login/cmd-login-smoke.test.mts
 !/src/commands/login/cmd-login.mts
 !/src/commands/login/cmd-login.test.mts
+!/src/commands/login/enforced-orgs.mts
 !/src/commands/logout/apply-logout.mts
 !/src/commands/logout/attempt-logout.mts
 !/src/commands/logout/cmd-logout.mts
@@ -767,6 +781,7 @@
 !/src/commands/scan/generate-uv-member-sboms.e2e.test.mts
 !/src/commands/scan/generate-uv-member-sboms.mts
 !/src/commands/scan/generate-uv-member-sboms.test.mts
+!/src/commands/scan/github-api-url-trust.mts
 !/src/commands/scan/handle-create-github-scan.mts
 !/src/commands/scan/handle-create-new-scan.mts
 !/src/commands/scan/handle-create-new-scan.test.mts
@@ -799,6 +814,7 @@
 !/src/commands/scan/perform-reachability-analysis.test.mts
 !/src/commands/scan/reach-advisories.mts
 !/src/commands/scan/reach-sarif.mts
+!/src/commands/scan/reach-facts-schema.mts
 !/src/commands/scan/reach-advisories.test.mts
 !/src/commands/scan/reachability-flags.mts
 !/src/commands/scan/reachability-flags.test.mts
@@ -860,10 +876,8 @@
 !/src/sea/adapters/synp.mts
 !/src/sea/bootstrap.mts
 !/src/sea/embedded-smoke-test.mts
-!/src/sea/build-sea.mts
 !/src/sea/help/
 !/src/sea/help/*.mts
-!/src/sea/readme-version.mts
 !/src/sea/.node-version
 !/src/sea/node-version.mts
 !/src/sea/paths/
@@ -880,15 +894,7 @@
 !/src/sea/licenses/core-third-party/sigstore-verify-3.1.1-Apache-2.0.txt
 !/src/sea/licenses/core-third-party/x256-0.0.2-MIT.txt
 !/src/sea/licenses/socket-patch-MIT.txt
-!/src/sea/build/input-fingerprint.mts
-!/src/sea/build/lock.mts
-!/src/sea/build/publish.mts
-!/src/sea/build/smoke-test.mts
-!/src/sea/rollup-provenance.mjs
-!/src/sea/rollup-workers.mts
-!/src/sea/pnpm-lock.mts
 !/src/sea/runtime.mts
-!/src/sea/download-bytes.mts
 !/src/sea/vfs-digest.mts
 !/src/sea/manifest.mts
 !/src/sea/version.mts
@@ -906,11 +912,13 @@
 !/src/shadow/npm/paths.mts
 !/src/shadow/npx/bin.mts
 !/src/shadow/npx/bin.test.mts
+!/src/shadow/pm-argv.mts
 !/src/shadow/pnpm/bin.mts
 !/src/shadow/pnpm/bin.test.mts
 !/src/shadow/stdio-ipc.mts
 !/src/shadow/yarn/bin.mts
 !/src/shadow/yarn/bin.test.mts
+!/src/shadow/yarn/workspaces.mts
 !/src/test/cli.test.mts
 !/src/test/json-output-validation.mts
 !/src/test/mocks/socket-auth.mts
@@ -938,6 +946,8 @@
 !/src/utils/color-or-markdown.mts
 !/src/utils/completion.mts
 !/src/utils/config.mts
+!/src/utils/socket-yml/
+!/src/utils/socket-yml/*.mts
 !/src/utils/config.test.mts
 !/src/utils/cve-to-ghsa.mts
 !/src/utils/debug.mts
@@ -955,6 +965,7 @@
 !/src/utils/escape-regexp.mts
 !/src/utils/extract-names.mts
 !/src/utils/extract-names.test.mts
+!/src/utils/fail-command.mts
 !/src/utils/fail-msg-with-badge.mts
 !/src/utils/filter-config.mts
 !/src/utils/fs.mts
@@ -1029,6 +1040,7 @@
 !/src/utils/socket-json-paths.mts
 !/src/utils/socket-json.test.mts
 !/src/utils/socket-package-alert.mts
+!/src/utils/socket-token-env.mts
 !/src/utils/socket-url.mts
 !/src/utils/sorts.mts
 !/src/utils/spawn-sync.mts
@@ -1059,6 +1071,7 @@
 !/src/utils/terminal/kitty/*.mts
 !/src/utils/terminal-link.mts
 !/src/utils/tildify.mts
+!/src/utils/token-store.mts
 !/src/utils/translations.mts
 !/src/utils/url.mts
 !/src/utils/walk-nested-map.mts

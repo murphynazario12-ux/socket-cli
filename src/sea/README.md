@@ -27,9 +27,11 @@ The CLI already runs on Node. SEA keeps that runtime and uses Node's VFS to embe
 pnpm build:sea
 ```
 
-The native CLI runs on Node <!-- socket-sea-node-version:start -->`v27.0.0-alpha.0.4.0`<!-- socket-sea-node-version:end -->.
+The native CLI runs on Node <!-- socket-sea-node-version:start -->`v27.0.0-alpha.0.5.0`<!-- socket-sea-node-version:end -->.
 The build and release jobs check each Node archive against its SHA-256 hash in `.config/release-tools.json`. A missing hash or a mismatch stops the job before it unpacks the file. When staging a release built before these pins were added, the job can use the workflow revision’s pin for the same archive.
 Use `/bump-sea-node <version>` to update Node. It checks Node’s signature on `SHASUMS256.txt` before it saves the new hashes. Use `/bump-socket` to prepare a CLI release.
+
+When the Node version changes on `v1.x`, [Build Node runtimes](../../.github/workflows/build-node-runtimes.yml) checks for Intel Mac and Alpine Arm64 builds. It makes and tests any missing build. It saves each new build to GitHub Container Registry (ghcr).
 
 Release and native-build jobs use this same Node version. They install the pnpm and npm versions pinned in `.config/release-tools.json`. pnpm packs the tarballs, installs them in a clean consumer for smoke testing, and stages them for release. The native smoke test installs the launcher and its matching platform tarball offline.
 
@@ -40,6 +42,24 @@ The builder creates a private temporary copy of the distribution. It does not re
 The builder gets files in parallel. If a step fails, it stops the other downloads and waits for staging to stop before it cleans up.
 
 The builder caches downloads in `~/.cache/socket-sea/downloads` and checks each cache hit against its pinned digest.
+
+### Check for dynamic code
+
+The native build fails if the [lint rule](../../.config/oxlint-plugin/rules/no-dynamic-codegen.mjs)
+finds `eval`, `new Function`, or similar calls in the bootstrap, CLI,
+OpenTUI, or the `cdxgen` and `synp` workers. There are no exceptions.
+
+The build runs this check before it packs the binary. To check a saved
+staging folder, run `pnpm run check:codegen <stage-directory>`. The folder
+must contain `bootstrap.cjs`, `dist/`, `tools/cdxgen/`, and `tools/synp/`.
+
+The npm and native builds use [Ata](../../scripts/rollup/validators.mjs) to compile
+one bundle for `socket.yml` v1 and v2 and reachability facts. The CLI sets defaults
+and converts YAML values before the checks. It leaves reachability data as is.
+The [native build](../../scripts/sea/rollup-static-code.mjs) also uses OpenTUI’s
+built-in pack and unpack code. It skips OpenTUI’s unused syntax-highlighting
+worker, which runs code from a string. The lint rule rejects workers with
+`eval: true`.
 
 ## Embedded tools
 
@@ -52,7 +72,7 @@ The build embeds `socket-patch` and `uv` when a verified payload exists for the 
 
 The bundled `cdxgen` generates SBOMs from npm lockfile v3 and Yarn Classic projects. Yarn Classic needs an existing `node_modules` directory for Synp. The manifest records source verification and third-party notices.
 
-Rollup creates a notice inventory from each bundled dependency graph. Some pinned packages omit their license text from npm; exact package-version entries in `.config/rollup.cdxgen-sea.config.mjs` and `src/sea/rollup-provenance.mjs` supply the missing text. A dependency bump cannot reuse a mismatched entry, so the inventory records a missing-text obligation. README files are not used as license text or shipped as notice documents.
+Rollup creates a notice inventory from each bundled dependency graph. Some pinned packages omit their license text from npm; exact package-version entries in `.config/rollup.cdxgen-sea.config.mjs` and `scripts/sea/rollup-provenance.mjs` supply the missing text. A dependency bump cannot reuse a mismatched entry, so the inventory records a missing-text obligation. README files are not used as license text or shipped as notice documents.
 
 Python and JVM runtimes and the .NET SDK remain external.
 
@@ -92,7 +112,7 @@ SOCKET_CLI_NATIVE_TEST_ARTIFACTS=build/native-test-artifacts/run-1 pnpm test:sea
 node scripts/test/terminal-report.mts --artifacts build/native-test-artifacts/run-1 --output build/native-test-artifacts/run-1/index.html
 ```
 
-Choose a fresh run directory each time; it stores checkpoint PNG/SVG files, the animation, and signing receipt. On macOS, configured Developer ID credentials sign the staged binary; CI exposes signing secrets only on trusted pushes.
+Choose a fresh run directory each time; it stores checkpoint PNG/SVG files, the animation, and signing receipt. When Apple Developer ID credentials are set, `pnpm test:sea` signs OpenTUI before bundling it and signs the CLI before running tests. Both use the same Apple Team ID. CI shares signing secrets only with trusted runs.
 
 Terminal images trim unused rows while preserving internal spacing. Each animation uses a shared height across its checkpoints.
 
@@ -102,7 +122,13 @@ Terminal images trim unused rows while preserving internal spacing. Each animati
 
 `socket sea smoke-test` verifies VFS integrity. It checks the bundled Node and uv versions and removes the extracted executables. Run `pnpm test:sea` for the native suite.
 
-The release workflow builds the five platform packages on their matching runners. Each runner installs the actual `socket` launcher tarball with its matching platform tarball in an empty consumer and runs help and version through the installed command. The launcher declares exact-version optional dependencies under `@socketsecurity/socket-cli-<platform>-<arch>`. Linux packages target glibc. The pinned Node release provides macOS arm64, Linux arm64/x64 and Windows arm64/x64 archives.
+The release workflow tests each platform package with the launcher from the same build.
+On Alpine x64, it checks the Node download against its SHA-256 pin and builds the CLI on Alpine.
+The launcher runs `@socketsecurity/socket-cli-linux-x64-musl`. The binary needs `libatomic` and `libstdc++`.
+
+Run **Build Node runtimes** to build Node for Intel Macs or Alpine ARM64.
+It skips versions already in GHCR and stores new builds there after testing them.
+This job does not ship the CLI for those platforms.
 
 Use the existing publish workflow. To rehearse from a v1 checkout, choose **publish**, **dry-run**, and release major **2**. To release, prepare and merge the RC version first. The publish job stages verified platform tarballs before the launcher under `rc-2.1.1`. Approve platform stage IDs first and the launcher last with `pnpm run approve:npm <stage-id>`.
 
@@ -115,6 +141,6 @@ Once each package exists, configure trusted staging for subsequent releases:
 
 For a trial, run **Publish to npm registry** on `v1.x`. Pick **notarize-macos** and turn off **dry-run**. This builds the current Mac CLI and sends it to Apple. It does not tag or publish a release. Leave **dry-run** on to build without signing or sending anything to Apple.
 
-Every native release checks the signed Mac package before it can stage on npm. Retries use the same package. The protected job needs `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. It waits up to 20 minutes for Apple, then checks the bare executable’s online notarization ticket with `codesign`. See the run summary for the file hash, submission ID and Apple’s verdict. Use `xcrun notarytool log <id>` with release credentials for the full log.
+Every native release checks that the Mac CLI and its OpenTUI library have signatures from our Apple team before it can stage on npm. Retries use the same package. If that package is missing the OpenTUI signature, prepare a new RC. The protected job needs `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. It waits up to 20 minutes for Apple, then checks the bare executable’s online notarization ticket with `codesign`. See the run summary for the file hash, submission ID and Apple’s verdict. Use `xcrun notarytool log <id>` with release credentials for the full log.
 
 Before launch, use a browser to download `socket-darwin-arm64` on a stock Mac with Gatekeeper on. Check that `xattr -p com.apple.quarantine socket-darwin-arm64` prints a value. Run `chmod +x socket-darwin-arm64`, then `./socket-darwin-arm64 --version` and a command that opens an OpenTUI prompt. Keep the Mac online for the first run. A bare binary cannot carry a stapled ticket.

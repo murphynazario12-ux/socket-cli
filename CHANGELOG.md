@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Removed `socket optimize --images` and its image report. The command now updates package overrides only.
 
+### Security
+
+- `socket npm`, `socket npx`, `socket pnpm`, and `socket yarn` keep your Socket API token out of the environment that install scripts use.
+- `socket npm` and `socket npx` ignore `node-options` in the project’s `.npmrc`. Pass `--node-options` on the command line if you need it.
+- `socket scan create`, `socket scan reach`, and `socket fix` stop if a manifest link leads out of the project. Links inside still work.
+- Setup leaves `socket.json` links alone. Use a regular file to save your settings.
+- `socket pnpm` and `socket yarn` check packages even when flags come first. They keep file paths and download links out of package checks.
+- `socket npm` and `socket npx` now tell you when they cannot check a package. They no longer report a clean scan for skipped packages.
+- `socket pnpm install`, `update`, and `add` now scan the versions pnpm resolves before any package installs or runs scripts, including in projects without a `pnpm-lock.yaml`. If Socket blocks the install, your lockfile and `package.json` stay unchanged. Dependencies from local paths, git, or tarball URLs are listed as unscanned. If Socket cannot scan the resolved versions, or the command is a global update, the install stops unless `SOCKET_CLI_ACCEPT_RISKS=1` is set.
+
 ## [1.27.0](https://github.com/SocketDev/socket-cli/releases/tag/v1.27.0) - 2026-12-22
 
 ### Added
@@ -27,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Socket SDK 4.6.1 removes the retired shared API key from its bundles.
 
 - On macOS and Linux, the CLI now limits access to older `config.json` files and their settings folders to the owner when it loads them. If you used a shared machine, rotate your API token.
+- `socket scan github` no longer sends your GitHub token to a `githubApiUrl` set in a repository's `socket.json` unless that URL is `https://api.github.com` or you pass `--trust-socket-json`. Use `--github-api-url` or `SOCKET_CLI_GITHUB_API_URL` to point at GitHub Enterprise Server.
 
 ## [1.26.0](https://github.com/SocketDev/socket-cli/releases/tag/v1.26.0) - 2026-12-22
 

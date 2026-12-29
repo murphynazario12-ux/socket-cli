@@ -12,16 +12,16 @@ import {
   getSocketPatchPackageName,
   parseArgs,
   sha512IntegrityHex,
-} from '../../../src/sea/build-sea.mts'
-import { createSeaCapabilities } from '../../../src/sea/capabilities.mts'
-import { seaArchivePaths } from '../../../src/sea/paths/archive.mts'
-import { findLockedPackageIntegrity } from '../../../src/sea/pnpm-lock.mts'
+} from '../../../scripts/sea/build.mts'
+import { findLockedPackageIntegrity } from '../../../scripts/sea/pnpm-lock.mts'
 import {
   NODE_VERSION_END,
   NODE_VERSION_START,
   renderSeaReadme,
   updateSeaReadmeVersion,
-} from '../../../src/sea/readme-version.mts'
+} from '../../../scripts/sea/readme-version.mts'
+import { createSeaCapabilities } from '../../../src/sea/capabilities.mts'
+import { seaArchivePaths } from '../../../src/sea/paths/archive.mts'
 import { digestVfs } from '../../../src/sea/vfs-digest.mts'
 import { readSeaNodeVersion } from '../../utils/sea.mts'
 
@@ -51,22 +51,27 @@ describe('SEA build arguments', () => {
 })
 
 describe('SEA lockfile metadata', () => {
-  it('pins all eight Node archives for the current SEA version', async () => {
+  it('pins the Node archives for every native release target', async () => {
     const version = await readSeaNodeVersion()
     const { node } = JSON.parse(
       await readFile(path.join(root, '.config/release-tools.json'), 'utf8'),
     ) as { node: Record<string, string> }
-    expect(Object.keys(node)).toHaveLength(8)
     const sums = Object.entries(node)
       .map(([name, hash]) => `${hash}  ${name}`)
       .join('\n')
     expect(nodeArchivePins(version, sums)).toEqual(node)
-    const archive = `node-v${version}-linux-x64.tar.gz`
-    const line = `${node[archive]}  ${archive}`
-    expect(() => nodeArchivePins(version, sums.replace(line, ''))).toThrow(
-      archive,
-    )
-    expect(() => nodeArchivePins(version, `${sums}\n${line}`)).toThrow(archive)
+    for (const archive of [
+      `node-v${version}-linux-x64-musl.tar.gz`,
+      `node-v${version}.tar.xz`,
+    ]) {
+      const line = `${node[archive]}  ${archive}`
+      expect(() => nodeArchivePins(version, sums.replace(line, ''))).toThrow(
+        archive,
+      )
+      expect(() => nodeArchivePins(version, `${sums}\n${line}`)).toThrow(
+        archive,
+      )
+    }
   })
 
   it('converts only canonical sha512 SRI values to cache-key hex', () => {

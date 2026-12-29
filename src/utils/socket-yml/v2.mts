@@ -1,0 +1,39 @@
+import { paths, rules } from './schema.mts'
+
+export type SocketYml = {
+  version: number
+  projectIgnorePaths: string[]
+  issueRules: Record<string, boolean>
+  githubApp: {
+    enabled?: boolean | null
+    ignoreUsers?: string[] | null
+    projectReportsEnabled?: boolean | null
+    pullRequestAlertsEnabled?: boolean | null
+    dependencyOverviewEnabled?: boolean | null
+    authenticatedProjectReports?: boolean | null
+  }
+}
+
+const flag = { type: 'boolean', nullable: true }
+export default {
+  type: 'object',
+  properties: {
+    version: { type: 'integer' },
+    projectIgnorePaths: paths,
+    issueRules: rules,
+    githubApp: {
+      type: 'object',
+      properties: {
+        enabled: flag,
+        ignoreUsers: { ...paths, nullable: true },
+        projectReportsEnabled: flag,
+        pullRequestAlertsEnabled: flag,
+        dependencyOverviewEnabled: flag,
+        authenticatedProjectReports: flag,
+      },
+      additionalProperties: false,
+    },
+  },
+  required: ['version'],
+  additionalProperties: false,
+}

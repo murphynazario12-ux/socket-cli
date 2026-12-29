@@ -1,16 +1,13 @@
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import constants, {
-  FLAG_DRY_RUN,
-  SOCKET_PUBLIC_API_TOKEN,
-  YARN,
-} from '../../constants.mts'
-import { cmdFlagsToString } from '../../utils/cmd.mts'
+import constants, { YARN } from '../../constants.mts'
 import { debugFn } from '../../utils/debug.mts'
-import { resolvePublicApiToken } from '../../utils/sdk.mts'
 import { installYarnLinks } from '../../utils/shadow-links.mts'
+import { withoutSocketTokens } from '../../utils/socket-token-env.mts'
 import { spawn } from '../../utils/spawn.mts'
 import { scanPackagesAndLogAlerts } from '../common.mts'
+import { DLX_FLAGS_YARN, parseYarnArgv } from '../pm-argv.mts'
 import { ensureIpcInStdio } from '../stdio-ipc.mts'
 
 import type { IpcObject } from '../../constants.mts'
@@ -19,7 +16,6 @@ import type {
   SpawnOptions,
   SpawnResult,
 } from '../../utils/spawn.mts'
-import type { DlxFlags } from '../common.mts'
 
 export type ShadowYarnOptions = SpawnOptions & {
   ipc?: IpcObject | undefined
@@ -30,11 +26,6 @@ export type ShadowYarnResult = {
 }
 
 const DLX_COMMANDS = new Set(['dlx'])
-
-const DLX_FLAGS: DlxFlags = {
-  package: new Set(['--package', '-p']),
-  withValue: new Set(),
-}
 
 const INSTALL_COMMANDS = new Set([
   'add',
@@ -57,28 +48,27 @@ export default async function shadowYarnBin(
     cwd = fileURLToPath(cwd)
   }
 
-  const terminatorPos = args.indexOf('--')
-  const rawYarnArgs = terminatorPos === -1 ? args : args.slice(0, terminatorPos)
-
   const { spinner } = opts
   const wasSpinning = !!spinner?.isSpinning
 
   spinner?.start()
 
   // Check for package scanning.
-  const command = rawYarnArgs[0]
+  const parsedArgv = parseYarnArgv(args)
+  const { command } = parsedArgv
   const scanResult = await scanPackagesAndLogAlerts({
     acceptRisks:
       !!ipc?.[constants.SOCKET_CLI_SHADOW_ACCEPT_RISKS] ||
       !!constants.ENV.SOCKET_CLI_ACCEPT_RISKS,
     apiToken: ipc?.[constants.SOCKET_CLI_SHADOW_API_TOKEN],
     command,
-    cwd,
+    cwd: parsedArgv.dir === undefined ? cwd : path.resolve(cwd, parsedArgv.dir),
     dlxCommands: DLX_COMMANDS,
-    dlxFlags: DLX_FLAGS,
+    dlxFlags: DLX_FLAGS_YARN,
     installCommands: INSTALL_COMMANDS,
     managerName: YARN,
-    rawArgs: rawYarnArgs,
+    rawArgs: parsedArgv.scanArgs,
+    workspace: parsedArgv.workspace,
     spinner,
     viewAllRisks: !!constants.ENV.SOCKET_CLI_VIEW_ALL_RISKS,
   })
@@ -92,13 +82,7 @@ export default async function shadowYarnBin(
 
   const realYarnPath = await installYarnLinks(constants.shadowBinPath)
 
-  const otherArgs = terminatorPos === -1 ? [] : args.slice(terminatorPos)
-  const suffixArgs = [...rawYarnArgs, ...otherArgs]
-
-  debugFn(
-    'notice',
-    `spawn: ${YARN} shadow bin ${realYarnPath} ${cmdFlagsToString(suffixArgs)}`,
-  )
+  debugFn('notice', `spawn: ${YARN} shadow bin ${realYarnPath}`)
 
   if (wasSpinning) {
     spinner?.start()
@@ -106,24 +90,17 @@ export default async function shadowYarnBin(
 
   // Set up stdio with IPC channel.
   const stdio = ensureIpcInStdio(spawnOpts.stdio)
-  const needsScanning =
-    command !== undefined &&
-    (DLX_COMMANDS.has(command) || INSTALL_COMMANDS.has(command)) &&
-    !rawYarnArgs.includes(FLAG_DRY_RUN)
-  const shadowApiToken = needsScanning
-    ? await resolvePublicApiToken()
-    : SOCKET_PUBLIC_API_TOKEN
 
   const spawnPromise = spawn(
     realYarnPath,
-    suffixArgs,
+    [...args],
     {
       ...spawnOpts,
       cwd,
-      env: {
+      env: withoutSocketTokens({
         ...process.env,
         ...spawnEnv,
-      },
+      }),
       stdio,
       // On Windows, yarn is often a .cmd file that requires shell execution.
       // The local spawn helper handles this properly
@@ -133,14 +110,17 @@ export default async function shadowYarnBin(
     extra,
   )
 
-  // Send IPC handshake.
+  // The real yarn isn't instrumented and runs project code, such as
+  // its config hooks and plugins, so it gets no API token.
+  const handshake: Record<string, unknown> = {
+    [constants.SOCKET_CLI_SHADOW_BIN]: YARN,
+    [constants.SOCKET_CLI_SHADOW_PROGRESS]: true,
+    ...ipc,
+  }
+  delete handshake['SOCKET_CLI_SHADOW_API_PROXY']
+  delete handshake[constants.SOCKET_CLI_SHADOW_API_TOKEN]
   spawnPromise.process.send({
-    [constants.SOCKET_IPC_HANDSHAKE]: {
-      [constants.SOCKET_CLI_SHADOW_API_TOKEN]: shadowApiToken,
-      [constants.SOCKET_CLI_SHADOW_BIN]: YARN,
-      [constants.SOCKET_CLI_SHADOW_PROGRESS]: true,
-      ...ipc,
-    },
+    [constants.SOCKET_IPC_HANDSHAKE]: handshake,
   })
 
   return { spawnPromise }

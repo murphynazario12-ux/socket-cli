@@ -1,4 +1,5 @@
-import { applyLogin } from './apply-login.mts'
+import { applyLogin, removeReplacedKeychainToken } from './apply-login.mts'
+import { chooseEnforcedOrgs } from './enforced-orgs.mts'
 import { isSeaBuild } from '../../build-target.mts'
 import constants, {
   CONFIG_KEY_API_BASE_URL,
@@ -12,9 +13,12 @@ import { isSea } from '../../sea/runtime.mts'
 import { joinAnd } from '../../utils/arrays.mts'
 import {
   getConfigValueOrUndef,
+  getSavedTokenSource,
   isConfigFromFlag,
+  replaceSavedTokenSource,
   updateConfigValue,
 } from '../../utils/config.mts'
+import { failCommand } from '../../utils/fail-command.mts'
 import { failMsgWithBadge } from '../../utils/fail-msg-with-badge.mts'
 import { logger } from '../../utils/logger.mts'
 import {
@@ -23,13 +27,8 @@ import {
   logoutOAuth,
   saveOAuthCredentials,
 } from '../../utils/oauth.mts'
-import { getEnterpriseOrgs, getOrgSlugs } from '../../utils/organization.mts'
-import {
-  confirm,
-  password,
-  promptSignal,
-  select,
-} from '../../utils/prompts.mts'
+import { getOrgSlugs } from '../../utils/organization.mts'
+import { password, promptSignal, select } from '../../utils/prompts.mts'
 import {
   getDefaultApiBaseUrl,
   getDefaultProxyUrl,
@@ -46,11 +45,7 @@ import { outputInstallCompletion } from '../install/output-install-completion.mt
 import { setupTabCompletion } from '../install/setup-tab-completion.mts'
 import { fetchOrganization } from '../organization/fetch-organization-list.mts'
 
-import type { Choice, Separator } from '../../utils/prompts.mts'
 import type { LoginAccess } from '../../utils/terminal/login.mts'
-
-type OrgChoice = Choice<string>
-type OrgChoices = Array<Separator | OrgChoice>
 
 export async function attemptLogin(
   apiBaseUrl: string | undefined,
@@ -84,8 +79,7 @@ async function attemptApiTokenLogin(
 
   const sockSdkCResult = await setupSdk({ apiBaseUrl, apiProxy, apiToken })
   if (!sockSdkCResult.ok) {
-    process.exitCode = 1
-    logger.fail(failMsgWithBadge(sockSdkCResult.message, sockSdkCResult.cause))
+    failCommand(failMsgWithBadge(sockSdkCResult.message, sockSdkCResult.cause))
     return
   }
 
@@ -96,8 +90,7 @@ async function attemptApiTokenLogin(
     sdk: sockSdk,
   })
   if (!orgsCResult.ok) {
-    process.exitCode = 1
-    logger.fail(failMsgWithBadge(orgsCResult.message, orgsCResult.cause))
+    failCommand(failMsgWithBadge(orgsCResult.message, orgsCResult.cause))
     return
   }
 
@@ -107,49 +100,10 @@ async function attemptApiTokenLogin(
 
   logger.success(`API token verified: ${joinAnd(orgSlugs)}`)
 
-  const enterpriseOrgs = getEnterpriseOrgs(organizations)
-
-  const enforcedChoices: OrgChoices = enterpriseOrgs.map(org => ({
-    name: org['name'] ?? 'undefined',
-    value: org['id'],
-  }))
-
-  let enforcedOrgs: string[] = []
-  if (enforcedChoices.length > 1) {
-    const id = await select({
-      message:
-        "Which organization's policies should Socket enforce system-wide?",
-      choices: [
-        ...enforcedChoices,
-        {
-          name: 'None',
-          value: '',
-          description: 'Pick "None" if this is a personal device',
-        },
-      ],
-    })
-    if (id === undefined) {
-      logger.fail('Canceled by user')
-      return { ok: false, message: 'Canceled', cause: 'Canceled by user' }
-    }
-    if (id) {
-      enforcedOrgs = [id]
-    }
-  } else if (enforcedChoices.length) {
-    const shouldEnforce = await confirm({
-      message: `Should Socket enforce ${(enforcedChoices[0] as OrgChoice)?.name}'s security policies system-wide?`,
-      default: true,
-    })
-    if (shouldEnforce === undefined) {
-      logger.fail('Canceled by user')
-      return { ok: false, message: 'Canceled', cause: 'Canceled by user' }
-    }
-    if (shouldEnforce) {
-      const existing = enforcedChoices[0] as OrgChoice
-      if (existing) {
-        enforcedOrgs = [existing.value]
-      }
-    }
+  const enforcedOrgs = await chooseEnforcedOrgs(organizations)
+  if (enforcedOrgs === undefined) {
+    logger.fail('Canceled by user')
+    return { ok: false, message: 'Canceled', cause: 'Canceled by user' }
   }
 
   const wantToComplete = await select({
@@ -185,11 +139,22 @@ async function attemptApiTokenLogin(
     }
   }
 
-  updateConfigValue(CONFIG_KEY_DEFAULT_ORG, orgSlugs[0])
-
   const previousPersistedToken = getConfigValueOrUndef(CONFIG_KEY_API_TOKEN)
+  const source = getSavedTokenSource()
   try {
-    applyLogin(apiToken, enforcedOrgs, apiBaseUrl, apiProxy)
+    if (source) {
+      replaceSavedTokenSource('api-token', {
+        apiBaseUrl,
+        apiProxy,
+        apiToken,
+        defaultOrg: orgSlugs[0],
+        enforcedOrgs,
+      })
+      await removeReplacedKeychainToken(source)
+    } else {
+      updateConfigValue(CONFIG_KEY_DEFAULT_ORG, orgSlugs[0])
+      applyLogin(apiToken, enforcedOrgs, apiBaseUrl, apiProxy)
+    }
     if (constants.socketAppDataPath && !isConfigFromFlag()) {
       try {
         const result = await logoutOAuth(constants.socketAppDataPath, {
@@ -212,8 +177,7 @@ async function attemptApiTokenLogin(
       )
     }
   } catch {
-    process.exitCode = 1
-    logger.fail('API login failed')
+    failCommand('API login failed')
   }
 }
 
@@ -244,7 +208,9 @@ async function attemptOAuthLogin(
 
   const existingToken = getConfigValueOrUndef(CONFIG_KEY_API_TOKEN)
   const activeAuthType = getConfigValueOrUndef(CONFIG_KEY_AUTH_TYPE)
-  const replacingToken = !!existingToken && activeAuthType !== 'oauth'
+  const replacingToken =
+    activeAuthType === 'external-token' ||
+    (!!existingToken && activeAuthType !== 'oauth')
   if (interactive && replacingToken) {
     const choice = await select({
       message: 'Keep your API token or sign in with your browser?',
@@ -291,8 +257,7 @@ async function attemptOAuthLogin(
       return
     }
     if ('error' in outcome) {
-      process.exitCode = 1
-      logger.fail(outcome.error)
+      failCommand(outcome.error)
       return
     }
   } else {
@@ -323,14 +288,13 @@ async function attemptOAuthLogin(
       logger.log(url)
     })
     if ('error' in outcome) {
-      process.exitCode = 1
-      logger.fail(outcome.error)
+      failCommand(outcome.error)
       return
     }
     logger.success(
       loginLabels.success +
         outcome.org +
-        (access === 'read' ? loginLabels.read : '.'),
+        (interactive ? '.' : loginLabels.read),
     )
     logger.log(loginHint(access).join(''))
   }
@@ -371,10 +335,21 @@ async function saveLogin(
 
   signal.throwIfAborted()
   await saveOAuthCredentials(constants.socketAppDataPath!, result)
-  updateConfigValue(CONFIG_KEY_API_TOKEN, null)
-  updateConfigValue(CONFIG_KEY_DEFAULT_ORG, orgSlugs[0])
-  updateConfigValue(CONFIG_KEY_API_BASE_URL, null)
-  updateConfigValue(CONFIG_KEY_API_PROXY, apiProxy)
-  updateConfigValue(CONFIG_KEY_AUTH_TYPE, 'oauth')
+  const source = getSavedTokenSource()
+  if (source) {
+    replaceSavedTokenSource('oauth', {
+      apiBaseUrl: null,
+      apiProxy,
+      apiToken: null,
+      defaultOrg: orgSlugs[0],
+    })
+    await removeReplacedKeychainToken(source)
+  } else {
+    updateConfigValue(CONFIG_KEY_API_TOKEN, null)
+    updateConfigValue(CONFIG_KEY_DEFAULT_ORG, orgSlugs[0])
+    updateConfigValue(CONFIG_KEY_API_BASE_URL, null)
+    updateConfigValue(CONFIG_KEY_API_PROXY, apiProxy)
+    updateConfigValue(CONFIG_KEY_AUTH_TYPE, 'oauth')
+  }
   return { org: joinAnd(orgSlugs) }
 }

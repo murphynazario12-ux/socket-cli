@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   mkdir,
   mkdtemp,
@@ -10,11 +11,13 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import { getNodeAssets } from '@opentui/core/node-assets'
 import fastGlob from 'fast-glob'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import createDistConfig from '../../../.config/rollup.dist.config.mjs'
 import { spawnAsync } from '../../../scripts/lib/spawn.js'
+import { checkBundle, validators } from '../../../scripts/rollup/validators.mjs'
 import { detectLinuxLibc } from '../../../src/sea/paths/native-tools.mts'
 
 const workspace = vi.hoisted(() => ({ root: '' }))
@@ -53,6 +56,11 @@ vi.mock('../../../src/sea/paths/native-tools.mts', async original => {
   const actual =
     await original<typeof import('../../../src/sea/paths/native-tools.mts')>()
   return { ...actual, detectLinuxLibc: vi.fn(actual.detectLinuxLibc) }
+})
+
+vi.mock('@opentui/core/node-assets', async original => {
+  const actual = await original<typeof import('@opentui/core/node-assets')>()
+  return { ...actual, getNodeAssets: vi.fn(actual.getNodeAssets) }
 })
 
 vi.mock('trash', () => ({
@@ -273,7 +281,7 @@ it('uses Sentry-specific executable names and the installed Sentry version', asy
   expect(manifest.bin).not.toHaveProperty('socket')
 })
 
-it('reports an unsupported libc before staging an OpenTUI library', async () => {
+it('stages the musl OpenTUI library for a Linux musl target', async () => {
   vi.stubEnv('SOCKET_SEA_BUILD', 'true')
   const configurations = await createDistConfig()
   const native = configurations.find(
@@ -290,15 +298,43 @@ it('reports an unsupported libc before staging an OpenTUI library', async () => 
     throw new Error('Missing OpenTUI write hook')
   }
 
+  const packageName = '@opentui/core-linux-x64-musl'
+  const packageDir = `node_modules/${packageName}`
+  const assetName = 'libopentui.so'
+  const source = fromRoot(`${packageDir}/${assetName}`)
+  // Only the ELF magic and little-endian x64 machine ID are needed to stage it.
+  const bytes = Buffer.alloc(20)
+  bytes.writeUInt32BE(0x7f454c46)
+  bytes.writeUInt16LE(62, 18)
+  await Promise.all([
+    write('pnpm-lock.yaml', "lockfileVersion: '9.0'\npackages: {}\n"),
+    write(
+      `${packageDir}/package.json`,
+      JSON.stringify({ name: packageName, version: '1.0.0' }),
+    ),
+    mkdir(fromRoot('dist/opentui'), { recursive: true }),
+  ])
+  await writeFile(source, bytes)
+
   vi.stubGlobal(
     'process',
-    Object.create(process, { platform: { value: 'linux' } }),
+    Object.create(process, {
+      arch: { value: 'x64' },
+      platform: { value: 'linux' },
+    }),
   )
   vi.mocked(detectLinuxLibc).mockReturnValueOnce('musl')
+  vi.mocked(getNodeAssets).mockReturnValueOnce([
+    { key: `${packageName}/${assetName}`, source },
+  ])
   try {
-    await expect(stage()).rejects.toThrow(
-      'Linux SEA releases require a glibc build host',
-    )
+    await stage()
+    expect(getNodeAssets).toHaveBeenLastCalledWith({
+      arch: 'x64',
+      libc: 'musl',
+      platform: 'linux',
+    })
+    expect(await readFile(fromRoot(`dist/opentui/${assetName}`))).toEqual(bytes)
   } finally {
     vi.unstubAllGlobals()
   }
@@ -350,4 +386,46 @@ it('stages the native OpenTUI library, digest and provenance together', async ()
       ]),
     }),
   ])
+})
+
+it.each([
+  'null',
+  'H[1](R, function () { return {valid: false, errors: []} })',
+  'H[3](R, EF[1])',
+  'H[1](R, EF[3])',
+  'H[1](R, H[1])',
+])('stops the build if Ata emits %s instead of a full check', entry => {
+  const code = `const H = [function(){}, function(){}, function(){}];
+    const EF = [function(){}, function(){}, function(){}];
+    const validators = [H[0](R, EF[0]), ${entry}, H[2](R, EF[2])];
+    export default validators;`
+  expect(() => checkBundle(code)).toThrow('Ata failed to compile')
+})
+
+it('ships one self-contained validator bundle without runtime code generation', async () => {
+  const id = require.resolve('../../../src/validation/compiled.mts')
+  const code = validators.load(id)
+  expect(validators.load(id + '.map')).toBeNull()
+  await writeFile(path.join(workspace.root, 'validators.mjs'), code)
+  execFileSync(
+    process.execPath,
+    ['--disallow-code-generation-from-strings', '--input-type=module'],
+    {
+      cwd: workspace.root,
+      input: `import assert from 'node:assert/strict'
+        import checks from './validators.mjs'
+        const [v1, v2, facts] = checks
+        assert(v1({ ignore: ['vendor'], enabled: false }).valid)
+        assert(!v1({ unknown: true }).valid)
+        assert(v2({ version: 2, issueRules: { ok: false } }).valid)
+        const invalid = v2({ version: 'bad', githubApp: { enabled: 'bad' } })
+        assert.deepEqual(invalid.errors.map(e => e.instancePath), ['/version', '/githubApp/enabled'])
+        const input = { components: [{ extra: 1 }] }
+        assert(facts(input).valid)
+        assert.deepEqual(input.components, [{ extra: 1 }])
+        const bad = facts({ components: [null] })
+        assert(!bad.valid)
+        assert.equal(bad.errors[0].instancePath, '/components/0')`,
+    },
+  )
 })

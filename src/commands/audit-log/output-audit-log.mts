@@ -8,6 +8,7 @@ import constants, {
 } from '../../constants.mts'
 import { withNativeUi } from '../../sea/native-ui.mts'
 import { debugDir, debugFn } from '../../utils/debug.mts'
+import { failCommand } from '../../utils/fail-command.mts'
 import { failMsgWithBadge } from '../../utils/fail-msg-with-badge.mts'
 import { logger } from '../../utils/logger.mts'
 import { mdTable } from '../../utils/markdown.mts'
@@ -74,9 +75,14 @@ export async function outputAuditLog(
 
   if (isSeaBuild()) {
     const { results } = result.data
+    const [title, rows, details, dateAt] = auditLogTable(orgSlug, results)
     await withNativeUi(ui =>
-      ui.showNativeTable(...auditLogTable(orgSlug, results), file =>
-        saveCsv(file, auditLogCsv(orgSlug, results)),
+      ui.showNativeTable(
+        title,
+        rows,
+        details,
+        file => saveCsv(file, auditLogCsv(orgSlug, results)),
+        dateAt,
       ),
     )
   } else {
@@ -126,11 +132,10 @@ export function auditLogTable(
       }
       const fields = [
         ['Organization', orgSlug],
-        ['Event id', event.event_id],
+        ['Type', `${event.type ?? '—'} | ID: ${event.event_id ?? '—'}`],
         ['Created at', event.created_at],
-        ['Event type', event.type],
         ['User email', event.user_email],
-        ['IP address', event.ip_address],
+        ['IP', event.ip_address],
         ['User agent', event.user_agent],
       ]
       const lines = fields.map(([label, value]) => `${label}: ${value ?? '—'}`)
@@ -147,6 +152,7 @@ export function auditLogTable(
       }
       return lines.join('\n')
     },
+    (index: number) => results[index]?.created_at ?? '',
   ] as const
 }
 
@@ -265,8 +271,7 @@ These are the Socket.dev audit logs as per requested query.
 ${table}
 `
   } catch (e) {
-    process.exitCode = 1
-    logger.fail(
+    failCommand(
       `There was a problem converting the logs to Markdown, please try the \`${FLAG_JSON}\` flag`,
     )
     debugFn('error', 'Markdown conversion failed')

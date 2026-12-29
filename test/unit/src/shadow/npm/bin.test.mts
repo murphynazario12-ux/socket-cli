@@ -23,6 +23,13 @@ vi.mock('../../../../../src/utils/fs.mts', async importOriginal => ({
   findUp: mockFindUp,
 }))
 
+vi.mock('../../../../../src/utils/config.mts', async importOriginal => ({
+  ...(await importOriginal<
+    typeof import('../../../../../src/utils/config.mts')
+  >()),
+  getConfigValueOrUndef: () => 'http://proxy.example.test:8080',
+}))
+
 vi.mock('../../../../../src/utils/sdk.mts', () => ({
   getDefaultApiToken: () => undefined,
   resolveDefaultApiToken: mockResolveDefaultApiToken,
@@ -166,5 +173,90 @@ describe('shadowNpmBin', () => {
 
     // Should include --no-progress in the final args since it was last.
     expect(spawnArgs).toContain('--no-progress')
+  })
+
+  it('always passes --node-options without permission flags', async () => {
+    vi.stubEnv('NODE_OPTIONS', '')
+    await shadowNpmBin(['install'])
+    vi.unstubAllEnvs()
+
+    const spawnArgs = mockSpawn.mock.calls[0][1] as string[]
+    expect(spawnArgs.filter(a => a.startsWith('--node-options='))).toEqual([
+      '--node-options=',
+    ])
+  })
+
+  it('passes the merged node options last, before the terminator', async () => {
+    vi.stubEnv('NODE_OPTIONS', '--enable-source-maps')
+    await shadowNpmBin([
+      'install',
+      '--node-options',
+      '--trace-warnings',
+      '--',
+      'arg',
+    ])
+    vi.unstubAllEnvs()
+
+    const spawnArgs = mockSpawn.mock.calls[0][1] as string[]
+    expect(spawnArgs.slice(-3)).toEqual([
+      '--node-options=--enable-source-maps --trace-warnings',
+      '--',
+      'arg',
+    ])
+  })
+
+  it.each(['--enable-source-maps', ''])(
+    'uses the caller-supplied NODE_OPTIONS value %j for npm scripts',
+    async nodeOptions => {
+      vi.stubEnv('NODE_OPTIONS', '--trace-warnings')
+      try {
+        await shadowNpmBin(['install'], { env: { NODE_OPTIONS: nodeOptions } })
+      } finally {
+        vi.unstubAllEnvs()
+      }
+
+      const spawnArgs = mockSpawn.mock.calls[0][1] as string[]
+      expect(spawnArgs.at(-1)).toBe(`--node-options=${nodeOptions}`)
+      expect(mockSpawn.mock.calls[0][2]).toMatchObject({
+        env: { NODE_OPTIONS: nodeOptions },
+      })
+    },
+  )
+
+  it('sends the scan token only to the npm scanner over IPC', async () => {
+    vi.stubEnv('SOCKET_CLI_API_TOKEN', 'test-token')
+    vi.stubEnv('socket_cli_api_key', 'test-token')
+    try {
+      await shadowNpmBin(['install'], {
+        env: {
+          NODE_ENV: 'test',
+          SOCKET_CLI_CONFIG: '{"apiToken":"test-token"}',
+          SOCKET_SECURITY_API_KEY: 'test-token',
+          SOCKET_SECURITY_API_TOKEN: 'test-token',
+        },
+      })
+      expect(process.env['SOCKET_CLI_API_TOKEN']).toBe('test-token')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    expect(mockSpawn.mock.calls[0]?.[2].env).toMatchObject({
+      NODE_ENV: 'test',
+      SOCKET_CLI_API_TOKEN: undefined,
+      SOCKET_CLI_CONFIG: undefined,
+      SOCKET_SECURITY_API_KEY: undefined,
+      SOCKET_SECURITY_API_TOKEN: undefined,
+      socket_cli_api_key: undefined,
+    })
+    expect(JSON.stringify(mockSpawn.mock.calls[0]?.[2].env)).not.toContain(
+      'proxy.example.test',
+    )
+    const send = mockSpawn.mock.results[0]?.value.process.send
+    expect(send).toHaveBeenCalledWith({
+      SOCKET_IPC_HANDSHAKE: expect.objectContaining({
+        SOCKET_CLI_SHADOW_API_PROXY: 'http://proxy.example.test:8080',
+        SOCKET_CLI_SHADOW_API_TOKEN: 'test-token',
+      }),
+    })
   })
 })

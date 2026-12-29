@@ -9,9 +9,6 @@ install command again. Tools like [fnm](https://github.com/Schniz/fnm),
 [mise](https://mise.jdx.dev/), and [nvm](https://github.com/nvm-sh/nvm)
 can keep separate sets of tools for each version.
 
-For npm projects, [`socket optimize`](commands/optimize.md#update-dependencies)
-needs npm 10.8.2 or later.
-
 ## Bash tab completion
 
 Run `socket install completion`. Follow the steps it prints for your shell.
@@ -21,7 +18,7 @@ Run `socket install completion`. Follow the steps it prints for your shell.
 The v2 Native Preview is a release candidate.
 
 - macOS on Apple silicon
-- Linux x64 (glibc)
+- Linux x64 with glibc or musl. On Alpine, install `libatomic` and `libstdc++`.
 - Linux ARM64 (glibc)
 - Windows x64
 - Windows ARM64

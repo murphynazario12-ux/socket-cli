@@ -77,10 +77,12 @@ describe('socket root command', async () => {
       for (const command of ['scan', 'fix', 'optimize', 'manifest', 'config']) {
         expect(stdout).toMatch(new RegExp(`^\\s+socket ${command}\\s+\\S`, 'm'))
       }
-      expect(stdout).toContain(native ? 'Run npm with checks.' : 'Use sfw npm.')
+      expect(stdout).toContain(
+        native ? 'Install Node.js packages.' : 'Use sfw npm.',
+      )
       if (native) {
         expect(stdout).toMatch(/^\s+socket <command> \[options\]/m)
-        expect(stdout).toContain('Run uv with checks.')
+        expect(stdout).toContain('Set up a Python project or run a tool.')
       } else {
         expect(stdout).toMatchInlineSnapshot(`
           "CLI for Socket.dev
@@ -92,9 +94,6 @@ describe('socket root command', async () => {
             Fix vulns
               socket fix            Fix vulnerable dependencies.
               socket patch          Apply certified patches.
-
-            Optimize deps
-              socket optimize       Optimize dependencies or images.
 
             Inspect packages
               socket package        Look up package scores.
@@ -125,6 +124,7 @@ describe('socket root command', async () => {
             Deprecated
               socket npm            Use sfw npm.
               socket npx            Use sfw npx.
+              socket optimize       Set package overrides.
               socket wrapper        Use socket sfw on or off.
               socket raw-npm        Run npm without Socket checks.
               socket raw-npx        Run npx without Socket checks."

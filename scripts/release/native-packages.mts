@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import {
   chmod,
   copyFile,
@@ -16,11 +14,17 @@ import { parseArgs } from 'node:util'
 import crossSpawn from 'cross-spawn'
 
 import { nativeOptionalDependencies, nativePackageName } from './packages.mts'
+import {
+  detectLinuxLibc,
+  nativeTarget,
+} from '../../src/sea/paths/native-tools.mts'
 import { SEA_VERSION } from '../../src/sea/version.mts'
 import {
+  assertOpenTuiSigningTeam,
   persistNativeSigningReceipt,
   prepareNativeTestBinary,
 } from '../lib/apple-signing.mts'
+import { digestFile } from '../lib/digest-file.mts'
 import { isMainModule } from '../lib/is-main-module.mts'
 import { runMain } from '../lib/run-main.mts'
 import { throwRejectedResults } from '../lib/throw-rejected-results.mts'
@@ -55,8 +59,10 @@ async function main() {
     let manifest
     if (kind === 'platform') {
       const { arch, platform } = process
-      const name = nativePackageName(platform, arch)
-      const triple = `${platform === 'win32' ? 'win' : platform}-${arch}`
+      const libc = platform === 'linux' ? detectLinuxLibc() : undefined
+      const target = nativeTarget(platform, arch, libc)
+      const name = nativePackageName(target)
+      const triple = target.replace(/^win32-/u, 'win-')
       const source = path.resolve(values.sea ?? path.join(root, 'build/sea'))
       const receiptPath = path.join(source, `socket-${triple}.manifest.json`)
       const receiptText = await readFile(receiptPath, 'utf8')
@@ -70,11 +76,7 @@ async function main() {
         ),
         staged,
       )
-      const digest = createHash('sha256')
-      for await (const chunk of createReadStream(staged)) {
-        digest.update(chunk)
-      }
-      const sourceSha256 = digest.digest('hex')
+      const sourceSha256 = await digestFile(staged)
       if (
         receipt.application?.name !== 'socket' ||
         receipt.application.version !== SEA_VERSION ||
@@ -91,6 +93,7 @@ async function main() {
         binaryPath: staged,
         sourceSha256,
       })
+      assertOpenTuiSigningTeam(receipt.payloads, signing)
       const writes = await Promise.allSettled([
         persistNativeSigningReceipt(signing, path.join(stage, 'signing.json')),
         writeFile(path.join(stage, 'manifest.json'), receiptText),
@@ -104,7 +107,7 @@ async function main() {
         name,
         os: [platform],
         cpu: [arch],
-        ...(platform === 'linux' ? { libc: ['glibc'] } : {}),
+        ...(libc ? { libc: [libc] } : {}),
         files: [filename, 'manifest.json', 'signing.json'],
       }
     } else {

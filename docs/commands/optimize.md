@@ -1,5 +1,8 @@
 # `socket optimize`
 
+> [!CAUTION]
+> This command is deprecated.
+
 Add or update `@socketregistry` package overrides in the current project. The
 command requires a valid `package.json` and a nonempty lockfile. It updates
 the lockfile when needed.
@@ -59,7 +62,7 @@ For pnpm 11 and later, Socket writes pnpm overrides in the root
 and includes development dependencies unless you pass `--prod`. This works
 before `node_modules` has been installed.
 
-Use `socket optimize --list-overrides` with pnpm 12 or later to see which
+Use `socket optimize --list` with pnpm 12 or later to see which
 overrides Socket added and which packages still appear in the lockfile. Add
 `--json` for the full list. This command only reads the project.
 
